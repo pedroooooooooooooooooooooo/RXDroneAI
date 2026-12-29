@@ -1,6 +1,8 @@
 # RX Drone AI FPV — 0.6.4-bench
 
-**[Baixar APK assinado (Releases)](https://github.com/pedroooooooooooooooooooooo/RXDroneAI/releases)**
+**[Baixar APK assinado — v0.6.4](https://github.com/pedroooooooooooooooooooooo/RXDroneAI/raw/refs/heads/main/RXDroneAI-FPV-0.6.4.apk)** · [SHA-256](SHA256.txt)
+
+Para baixar o projeto, use **Code → Download ZIP**. A release formal está em preparação; o APK já é público e pode ser instalado.
 
 Aplicativo independente, gratuito e offline para o LYZRC L900 Pro SE. Repositório público; a licença de distribuição do código original ainda não foi escolhida. As licenças dos componentes de terceiros permanecem aplicáveis.
 
