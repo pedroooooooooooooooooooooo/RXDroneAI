@@ -1,14 +1,12 @@
-# RX Drone AI FPV — 0.6.4-bench
+# RX Drone AI FPV 0.9.0
 
-**[Baixar APK assinado — v0.6.4](https://github.com/pedroooooooooooooooooooooo/RXDroneAI/raw/refs/heads/main/RXDroneAI-FPV-0.6.4.apk)** · [SHA-256](SHA256.txt)
-
-Para baixar o projeto, use **Code → Download ZIP**. A release formal está em preparação; o APK já é público e pode ser instalado.
+[Baixar APK 0.9.0 assinado](./RXDroneAI-FPV-0.9.0.apk?raw=true) · [SHA-256](SHA256.txt) · [Resultados de bancada](docs/l900-render-diagnostics.md)
 
 Aplicativo independente, gratuito e offline para o LYZRC L900 Pro SE. Repositório público; a licença de distribuição do código original ainda não foi escolhida. As licenças dos componentes de terceiros permanecem aplicáveis.
 
-Edição independente e experimental de bancada, reconstruída do zero porque o código anterior não estava disponível. Esta revisão usa a mesma assinatura das edições FPV 0.6, 0.6.1, 0.6.2 e 0.6.3 e pode atualizá-las. Não substitui o aplicativo RxDrone original. Pacote Android próprio: br.jp.rxfpv. O controle físico continua responsável pela aeronave; o app não implementa comandos de voo.
+Esta versão deriva do commit `c1a4ce6` da branch `feature/l900-render-diagnostics`. O pacote é `br.jp.rxfpv`. A chave de desenvolvimento usada em 0.9.0 difere da assinatura do APK 0.6.4 deste repositório. Em um telefone com a versão anterior, o Android exige a remoção do pacote antigo antes da instalação, com perda das preferências locais. O aplicativo RxDrone do fabricante tem outro identificador.
 
-## Usar no Moto G54
+## Usar no Moto Edge 50 Fusion
 
 1. Instale o APK assinado. Mantenha o RxDrone original instalado como referência.
 2. Com a aeronave em repouso e motores desligados, feche o RxDrone original, pare o PCAPdroid e conecte o Android ao Wi-Fi da câmera HF GPS5G. Aceite permanecer na rede sem internet.
@@ -62,7 +60,7 @@ Não use a edição experimental para pilotar. Teste com hélices paradas; ela n
 
 ## Compilar
 
-Android Studio: abra o diretório, use JDK 17, SDK 35, AGP 8.7.3, Gradle 8.9. As duas dependências AAR já estão em tools/. `./gradlew assembleDebug` é a rota padrão do Gradle; nesta entrega o build verificado foi feito diretamente com SDK, AAPT2, D8, zipalign e apksigner, não pelo Gradle.
+Android Studio: abra o diretório, use JDK 17, SDK 35, AGP 8.7.3, Gradle 8.9. As duas dependências AAR já estão em tools/. `./gradlew assembleDebug` é a rota padrão do Gradle; o build de depuração 0.9.0 também passou por essa tarefa. O APK assinado distribuído foi gerado diretamente com SDK, AAPT2, D8, zipalign e apksigner.
 
 Linux: instale JDK 17+, Android SDK Platform 35 e build-tools 35.0.0. Defina ANDROID_HOME e execute `bash build-local.sh`. O script gera APK e cria sua chave de desenvolvimento própria se necessário. A chave privada usada para assinar o APK entregue NÃO está no ZIP. Uma compilação por outra chave não atualiza o APK anterior; a assinatura técnica é diferente e não representa publicação oficial.
 
@@ -78,7 +76,7 @@ Linux: instale JDK 17+, Android SDK Platform 35 e build-tools 35.0.0. Defina AND
 - Para teste GPU/IA, instalar Python com PyOpenGL, ai-edge-litert, NumPy e Pillow, além de Mesa EGL, depois executar `python tests/gpu_and_ai.py /caminho/video.bin`.
 - Os ensaios requerem o PCAP do usuário; ele e os JPEGs extraídos NÃO estão no projeto.
 
-Veja docs/validacao.md para os resultados e limitações.
+Os resultados históricos estão em `docs/validacao.md`. Para a versão 0.9.0, consulte [os ensaios de renderização e diagnóstico](docs/l900-render-diagnostics.md).
 
 ## Licenças e fontes
 

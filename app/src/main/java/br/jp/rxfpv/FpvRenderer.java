@@ -35,10 +35,28 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
     volatile VideoOptions options=VideoOptions.defaults();
     volatile boolean thermal=false,ready,light,paused;
     volatile int session,outputW,outputH,shownW,shownH;
+    private volatile int shownSession,shownEpoch;
     volatile long drawn,shownAt=-1,shownIndex=-1,localMs;
     volatile String fault="";
     int vw,vh,srcTex,dstTex,fbo,lp,sp,ap,sw,sh,dw,dh;
     int cachedMode=-1,cachedSharp=-1,cachedNoise=-1;
+    // Geometry depends on dimensions and preferences, not on frame identity.
+    private int geometrySourceW,geometrySourceH,geometryViewW,geometryViewH;
+    private VideoOptions geometryOptions;
+    private boolean geometryHot;
+    private int[] targetSize;
+    private VideoOptions.Viewport targetViewport,nativeViewport;
+
+    private void updateGeometry(VideoOptions opts,boolean hot){
+        if(geometryOptions==opts && geometryHot==hot && geometrySourceW==sw &&
+                geometrySourceH==sh && geometryViewW==vw && geometryViewH==vh)return;
+        targetSize=opts.outputSize(sw,sh,hot);
+        nativeViewport=VideoOptions.viewport(sw,sh,vw,vh,opts.fill);
+        targetViewport=targetSize[0]==sw && targetSize[1]==sh ? nativeViewport :
+                VideoOptions.viewport(targetSize[0],targetSize[1],vw,vh,opts.fill);
+        geometryOptions=opts;geometryHot=hot;geometrySourceW=sw;geometrySourceH=sh;
+        geometryViewW=vw;geometryViewH=vh;
+    }
     boolean fboReady;
     Picture uploaded, enhancedPicture;
     static FloatBuffer buf(float... x){FloatBuffer b=ByteBuffer.allocateDirect(4*x.length).order(ByteOrder.nativeOrder()).asFloatBuffer();b.put(x).position(0);return b;}
@@ -89,7 +107,7 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
             glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,dstTex,0);
             int status=glCheckFramebufferStatus(GL_FRAMEBUFFER),error=glGetError();
             if(status!=GL_FRAMEBUFFER_COMPLETE||error!=GL_NO_ERROR){glBindFramebuffer(GL_FRAMEBUFFER,0);clearErrors();fault="FHD indisponível na GPU";fboReady=false;return false;}
-            dw=w;dh=h;
+            dw=w;dh=h;enhancedPicture=null;
         }else glBindFramebuffer(GL_FRAMEBUFFER,fbo);
         return true;
     }
@@ -112,8 +130,8 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
         }
         glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(ps);glDisableVertexAttribArray(uv);
     }
-    FloatBuffer framing(int w,int h,boolean up,boolean fill){
-        VideoOptions.Viewport v=VideoOptions.viewport(w,h,vw,vh,fill);
+    FloatBuffer framing(boolean up){
+        VideoOptions.Viewport v=up?targetViewport:nativeViewport;
         glViewport(v.x,v.y,v.w,v.h);
         if(v.u==0f&&v.v==0f)return up?output:input;
         float bottom=up?v.v:1-v.v,top=up?1-v.v:v.v;
@@ -124,6 +142,11 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
         cropped.put(-1).put(1).put(v.u).put(top);
         cropped.put(1).put(1).put(1-v.u).put(top);cropped.position(0);
         return cropped;
+    }
+    boolean hasRecentFrame(int expectedSession,int expectedEpoch,long now){
+        long received=shownAt;
+        return received>=0 && now>=received && now-received<=900 &&
+                shownSession==expectedSession && shownEpoch==expectedEpoch;
     }
     public void onDrawFrame(GL10 gl){
         glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,vw,vh);glClear(GL_COLOR_BUFFER_BIT);
@@ -144,8 +167,8 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
             }
             VideoOptions opts=options;
             boolean hot=thermal;
-            int[] size=opts.outputSize(sw,sh,hot);
-            int w=size[0],h=size[1];
+            updateGeometry(opts,hot);
+            int w=targetSize[0],h=targetSize[1];
             boolean up=fboReady&&(w!=sw||h!=sh);
             int mode=opts.scale==VideoOptions.ADAPTIVE&&sp!=0&&!light?VideoOptions.ADAPTIVE:VideoOptions.BILINEAR;
             if(up){
@@ -160,7 +183,7 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
             }
             if(!up){w=sw;h=sh;}
             int tex=up?dstTex:srcTex;
-            FloatBuffer coords=framing(w,h,up,opts.fill);
+            FloatBuffer coords=framing(up);
             boolean tint=ap!=0&&!hot&&!light&&opts.tinted();
             draw(tint?ap:lp,tex,coords,opts);
             int err=glGetError();
@@ -170,7 +193,8 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
             }
             if(err!=GL_NO_ERROR)throw new IllegalStateException("Falha na GPU");
             if(paused||pic.session!=session){glClear(GL_COLOR_BUFFER_BIT);shownAt=-1;shownIndex=-1;uploaded=null;enhancedPicture=null;return;}
-            outputW=w;outputH=h;shownW=sw;shownH=sh;shownAt=pic.received;shownIndex=pic.index;
+            outputW=w;outputH=h;shownW=sw;shownH=sh;shownIndex=pic.index;
+            shownSession=pic.session;shownEpoch=pic.epoch;shownAt=pic.received;
             long submitted=SystemClock.elapsedRealtime();
             if(timing.record(pic.session,pic.epoch,pic.index,pic.received,submitted)){
                 localMs=submitted-pic.received;drawn++;

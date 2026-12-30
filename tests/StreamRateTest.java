@@ -37,7 +37,7 @@ final class StreamRateTest {
             writer.get(6,TimeUnit.SECONDS);
             if(total!=count)throw new AssertionError("missing records");
             double actual=(total-1)*1e9/(last-first);
-            System.out.printf(Locale.US,"TCP loopback: %d/%d JPEGs reais, meta %d FPS, chegada %.2f FPS (ambiente de teste, não câmera física).%n",total,count,fps,actual);
+            System.out.printf(Locale.US,"TCP loopback: %d/%d JPEGs de entrada, meta %d FPS, chegada %.2f FPS (ambiente de teste, não câmera física).%n",total,count,fps,actual);
         }finally{sender.shutdownNow();}
     }
     public static void main(String[] args)throws Exception{

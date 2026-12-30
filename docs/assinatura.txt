@@ -7,11 +7,11 @@ Verified using v4 scheme (APK Signature Scheme v4): false
 Verified for SourceStamp: false
 Number of signers: 1
 Signer #1 certificate DN: CN=RX FPV Development
-Signer #1 certificate SHA-256 digest: 64176c0073201c54b31c5bff804818611a70e057caacf19c49b1c2e8ee51943e
-Signer #1 certificate SHA-1 digest: a05092b1e098af678f408255c64d0fd8fce377cb
-Signer #1 certificate MD5 digest: 961fc6865194590369c75b9b52d3e145
+Signer #1 certificate SHA-256 digest: 27b1ff87e06c5cdaacb2fc14169f46db7b699348bf3c8186acb62123d8e5d7d9
+Signer #1 certificate SHA-1 digest: aeb7c9145d291a97bc22d7d7cffe55a9fc5bfad6
+Signer #1 certificate MD5 digest: 0d9f56025ed0eb2e3a69755d45114228
 Signer #1 key algorithm: RSA
 Signer #1 key size (bits): 3072
-Signer #1 public key SHA-256 digest: 9b92eef9fdf53b8c893fcdfaa61c9fd3b9e2ef0eced9bd4c82bf998781bf770d
-Signer #1 public key SHA-1 digest: bf46ad26492ffbeabd76d2bbbf631deb42f774af
-Signer #1 public key MD5 digest: d0c6655125f30ff5d392b87128afd573
+Signer #1 public key SHA-256 digest: fe6f5bd234015f36d0d583c5caf069e1433a9d37d0dc5c970a8000256474c2fd
+Signer #1 public key SHA-1 digest: 5b471ba20d207544bb9f5d9bff2207703c5dae55
+Signer #1 public key MD5 digest: 8c5ef7b9a51bc9fd543ec22166fcb291

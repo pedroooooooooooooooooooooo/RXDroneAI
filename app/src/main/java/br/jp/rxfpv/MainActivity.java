@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     Run current;
     long tickAt,prevShown,prevReceived;
     String timingText="";
+    int timingEpoch;
     boolean visible=false;
     static final class CaptureFrame {
         final long time;final int id,epoch;final byte[] jpeg;final boolean replay;
@@ -134,7 +135,7 @@ public final class MainActivity extends Activity {
         if(previewPaused||f==null||r==null||r.stop.get()||f.id!=r.id||f.epoch!=r.epoch
             ||now<f.time||now-f.time>900)return null;
         // Require a recently rendered picture from this session.
-        if(renderer.shownAt<0||now-renderer.shownAt>900||renderer.session!=r.id)return null;
+        if(!renderer.hasRecentFrame(r.id,r.epoch,now))return null;
         return f;
     }
     boolean storageAllowed(int action){
@@ -376,7 +377,8 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=29){hot=getSystemService(PowerManager.class).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE;renderer.thermal=hot;}
         Run r=current;
         if(r!=null){
-            boolean fresh=!previewPaused&&renderer.shownAt>=0&&now>=renderer.shownAt&&now-renderer.shownAt<=900;
+            int epoch=r.epoch;
+            boolean fresh=!previewPaused&&renderer.hasRecentFrame(r.id,epoch,now);
             center.setVisibility(fresh?View.GONE:View.VISIBLE);
             if(previewPaused){center.setText("PRÉVIA PAUSADA\n\n"+(r.last>0&&now-r.last<1500?"A câmera está enviando quadros.":"Sem quadros recentes da câmera.")+"\nRetome em Controles.");}
             else if(!fresh){center.setText(!renderer.ready&&!renderer.fault.isEmpty()?renderer.fault:r.last==0?r.note:"SEM IMAGEM RECENTE");gl.requestRender();}
@@ -388,9 +390,10 @@ public final class MainActivity extends Activity {
                 decodeRate=Math.max(0,(dec-prevDecoded)*1000.0/dt);
                 displayRate=Math.max(0,(d-prevShown)*1000.0/dt);
                 mbps=Math.max(0,(bytes-prevBytes)*8.0/dt/1000);
-                adaptiveLight=governor.update(rxRate,decodeRate,displayRate,renderer.localMs,hot,previewPaused);
+                adaptiveLight=governor.update(rxRate,decodeRate,displayRate,fresh?renderer.localMs:0,hot,previewPaused);
                 renderer.light=adaptiveLight;
-                FrameTiming.Snapshot latency=renderer.timing.snapshot(r.id,r.epoch);
+                FrameTiming.Snapshot latency=renderer.timing.snapshot(r.id,epoch);
+                timingEpoch=epoch;
                 timingText=fresh&&latency.count>=5?" · local p95 "+latency.p95+" ms":"";
                 stats.setText((fresh?renderer.shownW+"×"+renderer.shownH+" → "+renderer.outputW+"×"+renderer.outputH:"Sem prévia")+"\n"+
                     Math.round(rxRate)+" rx · "+Math.round(decodeRate)+" dec · "+Math.round(displayRate)+" tela FPS");
@@ -404,7 +407,7 @@ public final class MainActivity extends Activity {
             else if(previewPaused)assist.setText("IA em pausa · prévia pausada");
             else if(fresh&&q!=null&&q.session==r.id&&now-q.at<=1600)assist.setText("IA · "+q.label+"  |  "+q.ms+" ms");
             else assist.setText("IA · aguardando análise");
-            help.setText(hot?"Carga térmica alta • filtros, FHD e IA em pausa":!renderer.fault.isEmpty()?renderer.fault:adaptiveLight?"Modo fluidez · filtros reduzidos · IA em pausa":connectionLine(r)+(fresh?timingText:""));
+            help.setText(hot?"Carga térmica alta • filtros, FHD e IA em pausa":!renderer.fault.isEmpty()?renderer.fault:adaptiveLight?"Modo fluidez · filtros reduzidos · IA em pausa":connectionLine(r)+(fresh&&timingEpoch==epoch?timingText:""));
             if(now-(r.last>0?r.last:r.begin)>(r.last>0?10000:30000))stop("Tempo excedido: "+r.note);
         }
         refreshMedia();ui.postDelayed(this,150);

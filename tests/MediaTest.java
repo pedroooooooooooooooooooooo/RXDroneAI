@@ -36,6 +36,6 @@ final class MediaTest {
             }
         }
         check(frames==253,"all complete camera frames processed");
-        System.out.println("Mídia: "+checks+" verificações; "+frames+" JPEGs reais, timestamps e rejeição de JPEG inválido.");
+        System.out.println("Mídia: "+checks+" verificações; "+frames+" JPEGs de entrada, timestamps e rejeição de JPEG inválido.");
     }
 }

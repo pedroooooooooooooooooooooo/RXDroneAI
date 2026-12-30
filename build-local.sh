@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 b="${BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}"
 p="$ANDROID_HOME/platforms/android-35/android.jar"
 a=app/src/main
-out="$PWD/RXDroneAI-FPV-0.6.4.apk"
+out="$PWD/RXDroneAI-FPV-0.9.0.apk"
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 mkdir -p "$d"/{java,gen,dex,lib}
 for ar in tools/*.aar; do unzip -p "$ar" classes.jar > "$d/$(basename "$ar").jar"; done
@@ -20,6 +20,12 @@ java com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 8 -Xlint:-option
 (cd "$d";cp base.apk all.apk;zip -q -j all.apk dex/classes*.dex;zip -q -r all.apk lib/)
 "$b/zipalign" -f -P 16 4 "$d/all.apk" "$d/aligned.apk"
 key="${RX_TEST_KEY:-$HOME/.android/rxfpv-test.jks}"
-if [ ! -e "$key" ]; then mkdir -p "$(dirname "$key")";keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias debug -keyalg RSA -keysize 3072 -validity 7300 -dname 'CN=RX FPV Development';fi
-"$b/apksigner" sign --ks "$key" --ks-pass pass:android --out "$out" "$d/aligned.apk"
+export RX_KEY_PASSWORD="${RX_KEY_PASSWORD:-android}"
+if [ ! -e "$key" ]; then
+    mkdir -p "$(dirname "$key")"
+    (umask 077
+     keytool -genkeypair -keystore "$key" -storepass:env RX_KEY_PASSWORD -keypass:env RX_KEY_PASSWORD \
+         -alias debug -keyalg RSA -keysize 3072 -validity 7300 -dname 'CN=RX FPV Development')
+fi
+"$b/apksigner" sign --ks "$key" --ks-pass env:RX_KEY_PASSWORD --out "$out" "$d/aligned.apk"
 "$b/apksigner" verify --verbose --print-certs "$out"

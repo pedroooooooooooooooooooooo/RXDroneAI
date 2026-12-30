@@ -82,6 +82,6 @@ public final class CameraCtpTest {
         session(raw,false,15,15,false,true);session(raw,true,30,0,false,false);
         session(raw,false,30,15,false,false);session(raw,false,60,0,true,false);session(raw,false,15,15,false,false);
         session(raw,false,60,60,false,false);
-        System.out.println("CTP: "+checks+" checks passed; loopback camera + genuine PCAP JPEG + keepalive + explicit refusal");
+        System.out.println("CTP: "+checks+" checks passed; loopback camera + supplied JPEG + keepalive + explicit refusal");
     }
 }

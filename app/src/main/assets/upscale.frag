@@ -28,7 +28,9 @@ void main() {
     // Sharpen luminance, not channels separately, and constrain to the local sample envelope.
     float range=max(hi.r-lo.r,max(hi.g-lo.g,hi.b-lo.b));
     float detail=dot(c-(n+s+w+e)*.25,LUMA);
-    float strength=sharpness*(1.-smoothstep(.22,.65,range))*(1.-noiseReduction*.5);
+    // Avoid boosting tiny luminance fluctuations when denoising is requested.
+    float detailGate=mix(1.,smoothstep(1./255.,5./255.,abs(detail)),noiseReduction*2.);
+    float strength=detailGate*sharpness*(1.-smoothstep(.22,.65,range))*(1.-noiseReduction*.5);
     vec3 result=clamp(base+vec3(strength*detail),lo,hi);
     gl_FragColor=vec4(clamp(result,0.,1.),1.);
 }

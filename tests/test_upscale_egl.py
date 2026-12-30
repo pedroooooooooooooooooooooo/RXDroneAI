@@ -3,15 +3,27 @@ Requires EGL/GLESv2 and numpy. No camera/network access.
 """
 import ctypes as C
 import os
+import sys
+import time
 from pathlib import Path
 import numpy as np
 os.environ.setdefault("EGL_PLATFORM", "surfaceless")
-E=C.CDLL("libEGL.so.1"); G=C.CDLL("libGLESv2.so.2")
+E=C.CDLL("libEGL.so.1")
+try:
+    G=C.CDLL("libGLESv2.so.2")
+except OSError:
+    G=None
+    E.eglGetProcAddress.argtypes=[C.c_char_p]
+    E.eglGetProcAddress.restype=C.c_void_p
 I=C.c_int; U=C.c_uint; F=C.c_float; P=C.c_void_p
 def fn(lib,name,restype,*args):
     f=getattr(lib,name);f.restype=restype;f.argtypes=args;return f
 def e(name,restype,*args):return fn(E,name,restype,*args)
-def g(name,restype,*args):return fn(G,name,restype,*args)
+def g(name,restype,*args):
+    if G is not None:return fn(G,name,restype,*args)
+    address=E.eglGetProcAddress(name.encode("ascii"))
+    if not address:raise RuntimeError("Missing GLES function: "+name)
+    return C.CFUNCTYPE(restype,*args)(address)
 D=e("eglGetDisplay",P,P)(None)
 major=I();minor=I()
 assert e("eglInitialize",U,P,C.POINTER(I),C.POINTER(I))(D,C.byref(major),C.byref(minor))
@@ -20,7 +32,9 @@ attrs=(I*13)(0x3033,1,0x3040,4,0x3024,8,0x3023,8,0x3022,8,0x3021,8,0x3038)
 conf=P();num=I()
 assert e("eglChooseConfig",U,P,C.POINTER(I),C.POINTER(P),I,C.POINTER(I))(D,attrs,C.byref(conf),1,C.byref(num)) and num.value
 W,H=96,64;OW,OH=192,128
-surface=e("eglCreatePbufferSurface",P,P,P,C.POINTER(I))(D,conf,(I*5)(0x3057,OW,0x3056,OH,0x3038))
+benchmark="--benchmark" in sys.argv
+surface_w,surface_h=(1920,1080) if benchmark else (OW,OH)
+surface=e("eglCreatePbufferSurface",P,P,P,C.POINTER(I))(D,conf,(I*5)(0x3057,surface_w,0x3056,surface_h,0x3038))
 ctx=e("eglCreateContext",P,P,P,P,C.POINTER(I))(D,conf,None,(I*3)(0x3098,2,0x3038))
 assert ctx and surface and e("eglMakeCurrent",U,P,P,P,P)(D,surface,surface,ctx)
 get_string=g("glGetString",C.c_char_p,U)
@@ -78,6 +92,7 @@ rng=np.random.default_rng(2026)
 noisy=np.clip(128+rng.integers(-8,9,size=(H,W,1)),0,255).repeat(3,axis=2)
 raw=render(noisy,0,0);filtered=render(noisy,0,.5)
 assert filtered.std()<raw.std()
+assert render(noisy,.7,.5).std()<render(noisy,.7,0).std()
 edge=np.zeros((H,W,3),dtype=np.uint8);edge[:,:W//2]=[20,45,90];edge[:,W//2:]=[220,180,110]
 result=render(edge,.7,.5)
 assert np.max(np.abs(result[:,4:OW//2-4].astype(int)-[20,45,90]))<=1
@@ -87,5 +102,23 @@ for channel in range(3):
     assert result[:,:,channel].max()<=edge[:,:,channel].max()+1
 print(f"Noise standard deviation: {raw.std():.3f} → {filtered.std():.3f}")
 print("GLES2: shader linked, constant-color, noise, edge preservation, and local-range checks passed.")
+if benchmark:
+    # Time only the adaptive pass, waiting for completion each time.
+    src=rng.integers(0,256,size=(720,1280,3),dtype=np.uint8)
+    g("glTexImage2D",None,U,I,I,I,I,I,U,U,P)(0x0DE1,0,0x1907,1280,720,0,0x1907,0x1401,src.ctypes.data)
+    g("glUniform2f",None,I,F,F)(get_uniform(p,b"pixel"),1/1280,1/720)
+    for name,value in [(b"sharpness",.34),(b"noiseReduction",.12)]:
+        g("glUniform1f",None,I,F)(get_uniform(p,name),value)
+    g("glViewport",None,I,I,I,I)(0,0,surface_w,surface_h)
+    draw=g("glDrawArrays",None,U,I,I)
+    finish=g("glFinish",None)
+    samples=[]
+    for i in range(35):
+        start=time.perf_counter()
+        draw(5,0,4)
+        finish()
+        if i>=5:samples.append((time.perf_counter()-start)*1000)
+    assert g("glGetError",U)()==0
+    print(f"1280x720 -> 1920x1080, 30 draws, p50 {np.median(samples):.2f} ms, p95 {np.percentile(samples,95):.2f} ms")
 e("eglMakeCurrent",U,P,P,P,P)(D,None,None,None)
 e("eglDestroySurface",U,P,P)(D,surface);e("eglDestroyContext",U,P,P)(D,ctx);e("eglTerminate",U,P)(D)
