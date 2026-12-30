@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.SystemClock;
 import java.nio.*;
 import java.io.*;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 import static android.opengl.GLES20.*;
@@ -12,6 +11,24 @@ import static android.opengl.GLES20.*;
 final class FpvRenderer implements GLSurfaceView.Renderer {
     final FrameOwnership.Slot<Picture> latest=new FrameOwnership.Slot<>();
     final String vert,linear,sharp,adjust;
+    final FrameTiming timing=new FrameTiming();
+    // Locations remain valid until this GL program/context is replaced.
+    private Bindings linearBindings,sharpBindings,adjustBindings;
+    private static final class Bindings {
+        final int tex,position,coord,pixel,sharpness,noise,brightness,contrast,saturation;
+        Bindings(int p) {
+            tex=glGetUniformLocation(p,"tex");
+            position=glGetAttribLocation(p,"position");
+            coord=glGetAttribLocation(p,"coord");
+            pixel=glGetUniformLocation(p,"pixel");
+            sharpness=glGetUniformLocation(p,"sharpness");
+            noise=glGetUniformLocation(p,"noiseReduction");
+            brightness=glGetUniformLocation(p,"brightness");
+            contrast=glGetUniformLocation(p,"contrast");
+            saturation=glGetUniformLocation(p,"saturation");
+            if(tex<0||position<0||coord<0)throw new IllegalStateException("Pipeline incompleto");
+        }
+    }
     final FloatBuffer input=buf(-1,-1,0,1, 1,-1,1,1, -1,1,0,0, 1,1,1,0);
     final FloatBuffer output=buf(-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1);
     final FloatBuffer cropped=buf(-1,-1,0,1, 1,-1,1,1, -1,1,0,0, 1,1,1,0);
@@ -50,10 +67,11 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
     }
     public void onSurfaceCreated(GL10 gl,EGLConfig c){
         ready=false;uploaded=null;enhancedPicture=null;sw=sh=dw=dh=0;fault="";sp=ap=0;fboReady=false;cachedMode=cachedSharp=cachedNoise=-1;
+        linearBindings=sharpBindings=adjustBindings=null;
         try{
-            lp=program(linear);srcTex=texture();
-            try{sp=program(sharp);}catch(RuntimeException e){fault="Nitidez adaptativa indisponível; bilinear disponível";sp=0;}
-            try{ap=program(adjust);}catch(RuntimeException e){fault="Ajustes de cor indisponíveis";ap=0;}
+            lp=program(linear);linearBindings=new Bindings(lp);srcTex=texture();
+            try{sp=program(sharp);sharpBindings=new Bindings(sp);}catch(RuntimeException e){fault="Nitidez adaptativa indisponível; bilinear disponível";sp=0;}
+            try{ap=program(adjust);adjustBindings=new Bindings(ap);}catch(RuntimeException e){fault="Ajustes de cor indisponíveis";ap=0;}
             try{dstTex=texture();int[] a=new int[1];glGenFramebuffers(1,a,0);fbo=a[0];
                 int error=glGetError();fboReady=dstTex!=0&&fbo!=0&&error==GL_NO_ERROR;if(error!=GL_NO_ERROR)clearErrors();
             }catch(RuntimeException e){fboReady=false;}
@@ -76,19 +94,21 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
         return true;
     }
     void draw(int prog,int tex,FloatBuffer data,VideoOptions opts){
+        Bindings loc=prog==lp?linearBindings:prog==sp?sharpBindings:adjustBindings;
+        if(loc==null)throw new IllegalStateException("Pipeline sem parâmetros");
         glUseProgram(prog);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,tex);
-        glUniform1i(glGetUniformLocation(prog,"tex"),0);
-        int ps=glGetAttribLocation(prog,"position"),uv=glGetAttribLocation(prog,"coord");
+        glUniform1i(loc.tex,0);
+        int ps=loc.position,uv=loc.coord;
         data.position(0);glVertexAttribPointer(ps,2,GL_FLOAT,false,16,data);data.position(2);glVertexAttribPointer(uv,2,GL_FLOAT,false,16,data);
         glEnableVertexAttribArray(ps);glEnableVertexAttribArray(uv);
         if(prog==sp){
-            int pixel=glGetUniformLocation(prog,"pixel");if(pixel>=0)glUniform2f(pixel,1f/sw,1f/sh);
-            int sharpness=glGetUniformLocation(prog,"sharpness");if(sharpness>=0)glUniform1f(sharpness,opts.sharpness/100f);
-            int noise=glGetUniformLocation(prog,"noiseReduction");if(noise>=0)glUniform1f(noise,opts.noise/100f);
+            if(loc.pixel>=0)glUniform2f(loc.pixel,1f/sw,1f/sh);
+            if(loc.sharpness>=0)glUniform1f(loc.sharpness,opts.sharpness/100f);
+            if(loc.noise>=0)glUniform1f(loc.noise,opts.noise/100f);
         }else if(prog==ap){
-            int brightness=glGetUniformLocation(prog,"brightness");if(brightness>=0)glUniform1f(brightness,opts.brightness/100f);
-            int contrast=glGetUniformLocation(prog,"contrast");if(contrast>=0)glUniform1f(contrast,opts.contrast/100f);
-            int saturation=glGetUniformLocation(prog,"saturation");if(saturation>=0)glUniform1f(saturation,opts.saturation/100f);
+            if(loc.brightness>=0)glUniform1f(loc.brightness,opts.brightness/100f);
+            if(loc.contrast>=0)glUniform1f(loc.contrast,opts.contrast/100f);
+            if(loc.saturation>=0)glUniform1f(loc.saturation,opts.saturation/100f);
         }
         glDrawArrays(GL_TRIANGLE_STRIP,0,4);glDisableVertexAttribArray(ps);glDisableVertexAttribArray(uv);
     }
@@ -151,7 +171,10 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
             if(err!=GL_NO_ERROR)throw new IllegalStateException("Falha na GPU");
             if(paused||pic.session!=session){glClear(GL_COLOR_BUFFER_BIT);shownAt=-1;shownIndex=-1;uploaded=null;enhancedPicture=null;return;}
             outputW=w;outputH=h;shownW=sw;shownH=sh;shownAt=pic.received;shownIndex=pic.index;
-            if(changed){localMs=Math.max(0,SystemClock.elapsedRealtime()-pic.received);drawn++;}
+            long submitted=SystemClock.elapsedRealtime();
+            if(timing.record(pic.session,pic.epoch,pic.index,pic.received,submitted)){
+                localMs=submitted-pic.received;drawn++;
+            }
         }catch(RuntimeException e){fault="Erro de exibição OpenGL";ready=false;shownAt=-1;glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,vw,vh);glClear(GL_COLOR_BUFFER_BIT);}
         }finally{if(pic!=null)pic.release();}
     }
