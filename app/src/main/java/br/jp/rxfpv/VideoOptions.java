@@ -24,7 +24,7 @@ final class VideoOptions {
         return (int)Math.min(12_000_000L,Math.max(quality==0?1_000_000L:2_000_000L,bits));
     }
     int recordingBitrate(int w,int h,int fps){int base=bitrate(w,h);return (int)Math.min(12_000_000L,fps>=50?base*2L:fps>=25?base*3L/2:base);}
-    static int encodingRate(int hint){return hint>=50?60:hint>=25?30:15;}
+    static int encodingRate(int hint){return hint>=50?60:hint>=30?30:hint>=25?25:15;}
     /** No upscaling above Full HD or reduction when source is already larger. */
     int[] outputSize(int w,int h,boolean thermal){
         double k=Math.min(1920.0/w,1080.0/h);

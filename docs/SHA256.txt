@@ -1,1 +1,1 @@
-436ddd1fdfd9b7cfe9d4c059d3fc7729d56be24cbb65e22cccf45d1348b64cef  RXDroneAI-FPV-0.9.1.apk
+b3c556185caf0cbaf5586e75b618d6a7bce7cc32eb85e39f4e62027e13faa650  RXDroneAI-FPV-0.9.2.apk

@@ -23,6 +23,8 @@ final class VideoSettingsDialog {
     static void show(MainActivity a,VideoOptions opts,int width,int height,Consumer<VideoOptions> apply){
         boolean measured=width>0&&height>0;
         final int w=measured?width:1280,h=measured?height:720;
+        MainActivity.Run run=a.current;
+        int fps=VideoOptions.encodingRate(run==null?a.preferredFps:(run.ackFps>0?run.ackFps:run.attemptFps));
         LinearLayout body=new LinearLayout(a);body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(a.dp(18),0,a.dp(18),a.dp(16));
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(false);scroll.addView(body);
@@ -42,12 +44,31 @@ final class VideoSettingsDialog {
         SeekBar bright=slider(a,body,"Brilho digital",-20,20,opts.brightness,"%");
         SeekBar contrast=slider(a,body,"Contraste",70,130,opts.contrast,"%");
         SeekBar sat=slider(a,body,"Saturação",0,150,opts.saturation,"%");
+        body.addView(a.label("Ajustes apenas na prévia. Fotos e gravação preservam a imagem original.",12,MainActivity.MUTED));
+        heading(a,body,"GRAVAÇÃO MP4");
+        boolean hevc=false;
+        for(int q=0;q<3;q++){
+            VideoOptions test=new VideoOptions(opts.scale,opts.sharpness,opts.brightness,opts.contrast,opts.saturation,opts.fill,VideoOptions.HEVC,q);
+            if(RecordingCodec.hardwareHevc(RecordingCodec.format(test,w,h,fps))!=null){hevc=true;break;}
+        }
+        Spinner codec=choice(a,body,"Codec local",hevc?new String[]{"H.264 / AVC","H.265 / HEVC · hardware"}:new String[]{"H.264 / AVC"},hevc?opts.codec:0);
+        if(!hevc)body.addView(a.label("HEVC: nenhum encoder por hardware compatível detectado para esta resolução.",12,MainActivity.MUTED));
+        String[] qualityNames=new String[3];
+        for(int q=0;q<3;q++){
+            VideoOptions test=new VideoOptions(opts.scale,opts.sharpness,opts.brightness,opts.contrast,opts.saturation,opts.fill,opts.codec,q);
+            qualityNames[q]=String.format(java.util.Locale.forLanguageTag("pt-BR"),"%s · %.1f Mb/s",new String[]{"Econômico","Equilibrado","Alta qualidade"}[q],test.recordingBitrate(w,h,fps)/1e6);
+        }
+        Spinner quality=choice(a,body,"Taxa de bits alvo · "+fps+" FPS"+(measured?"":" (referência 720p)"),qualityNames,opts.quality);
+        body.addView(a.label("Os ajustes de gravação valem para o próximo vídeo. A resolução de gravação é a original da câmera.",12,MainActivity.MUTED));
         AlertDialog d=new AlertDialog.Builder(a).setTitle("Opções avançadas de vídeo").setView(scroll)
             .setPositiveButton("Aplicar",null).setNegativeButton("Cancelar",null)
             .setNeutralButton("Restaurar padrão",(dialog,which)->apply.accept(VideoOptions.defaults())).create();
         d.setOnShowListener(dialog->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             VideoOptions result=new VideoOptions(scale.getSelectedItemPosition(),sharp.getProgress(),bright.getProgress()-20,
-                contrast.getProgress()+70,sat.getProgress(),fill.getSelectedItemPosition()==1,opts.codec,opts.quality,noise.getProgress());
+                contrast.getProgress()+70,sat.getProgress(),fill.getSelectedItemPosition()==1,codec.getSelectedItemPosition(),quality.getSelectedItemPosition(),noise.getProgress());
+            if(result.codec==VideoOptions.HEVC&&RecordingCodec.hardwareHevc(RecordingCodec.format(result,w,h,fps))==null){
+                Toast.makeText(a,"HEVC não disponível nessa qualidade. Escolha outra taxa ou H.264.",Toast.LENGTH_LONG).show();return;
+            }
             apply.accept(result);d.dismiss();
         }));
         d.show();

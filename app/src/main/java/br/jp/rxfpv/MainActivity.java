@@ -19,6 +19,11 @@ import java.util.concurrent.atomic.*;
 public final class MainActivity extends Activity {
     static final int BG=0xff081018, PANEL=0xde132633, WHITE=0xffeffbff, MINT=0xff54e4c2, MUTED=0xffaac0cc, GOLD=0xffffc477, RED=0xffff8078;
     final Handler ui=new Handler(Looper.getMainLooper());
+    final ExecutorService aiWorker=Executors.newSingleThreadExecutor();
+    final ExecutorService photoWorker=Executors.newSingleThreadExecutor();
+    volatile VideoRecorder recording;
+    volatile CaptureFrame capture;
+    boolean photoBusy;
     android.net.wifi.WifiManager.WifiLock wifiLock;
     boolean fullscreen;
     volatile boolean previewPaused,adaptiveLight;
@@ -27,18 +32,28 @@ public final class MainActivity extends Activity {
     int preferredFps=25;
     long prevDecoded,prevBytes;
     volatile double rxRate,decodeRate,displayRate,mbps;
+    LandingPointHelper landing;
     SharedPreferences videoPrefs;
     VideoOptions videoOptions=VideoOptions.defaults();
-    volatile boolean hot,destroyed;
-    volatile int generation;
+    int pendingMedia;
+    final AtomicBoolean aiBusy=new AtomicBoolean();
+    final AtomicReference<VisionAi.Result> report=new AtomicReference<>();
+    volatile boolean aiEnabled=true,hot=false,destroyed=false;
+    volatile int generation,aiCost;
+    volatile long nextAi;
+    VisionAi ai;
     FpvRenderer renderer;GLSurfaceView gl;
-    TextView status,stats,center,help,miniStatus;Button start,enhance,exitFull;
+    TextView status,stats,center,assist,help,miniStatus;Button start,enhance,photoButton,recordButton,exitFull;
     LinearLayout topPanel,bottomPanel;
     Run current;
     long tickAt,prevShown,prevReceived;
     String timingText="";
     int timingEpoch;
     boolean visible=false;
+    static final class CaptureFrame {
+        final long time;final int id,epoch;final byte[] jpeg;final boolean replay;
+        CaptureFrame(Picture p,byte[] j,int e,boolean r){time=p.received;id=p.session;jpeg=j;epoch=e;replay=r;}
+    }
     static final class Encoded{
         final CameraStream.Frame frame;final long time;final int epoch;
         Encoded(CameraStream.Frame f,long t,int e){frame=f;time=t;epoch=e;}
@@ -50,6 +65,7 @@ public final class MainActivity extends Activity {
         final int targetFps;volatile int attemptFps,ackFps,advertisedFps;volatile boolean fellBack;
         final Object lock=new Object();
         volatile Encoded pending;
+        volatile android.net.Network cameraNetwork;
         volatile CameraCtp session;volatile InputStream file;
         volatile Thread inputThread,decodeThread;volatile String note="";
         volatile long last,begin;volatile int epoch;
@@ -88,14 +104,17 @@ public final class MainActivity extends Activity {
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(BG);
         try{renderer=new FpvRenderer(this);}catch(IOException e){finish();return;}
         videoPrefs=getSharedPreferences("video_options",MODE_PRIVATE);videoOptions=VideoSettingsDialog.load(videoPrefs);renderer.options=videoOptions;
-        preferredFps=CameraCtp.requestedRate(videoPrefs.getInt("target_fps",25));
+        preferredFps=CameraCtp.requestedRate(videoPrefs.getInt("target_fps",25));landing=new LandingPointHelper(this);
         gl=new GLSurfaceView(this);gl.setEGLContextClientVersion(2);gl.setRenderer(renderer);gl.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);root.addView(gl,new FrameLayout.LayoutParams(-1,-1));
         center=label("RX DRONE AI\n\nConecte ao Wi-Fi do L900 Pro SE (sem internet).\nInicie a recepção ou abra seu PCAP.",20,WHITE);center.setGravity(Gravity.CENTER);center.setBackgroundColor(0xe5081018);root.addView(center,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout top=row();topPanel=top;top.setPadding(dp(6),dp(4),dp(6),0);top.setBackgroundColor(PANEL);
-        status=label("DESCONECTADO",13,MINT);status.setTypeface(null,android.graphics.Typeface.BOLD);top.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        status=label("DESCONECTADO",13,MINT);status.setTypeface(null,Typeface.BOLD);top.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        photoButton=btn("Foto",false,this::takePhoto);photoButton.setContentDescription("Fotografar câmera");photoButton.setEnabled(false);top.addView(photoButton,new LinearLayout.LayoutParams(-2,-2));
+        recordButton=btn("Gravar",false,this::toggleRecord);recordButton.setContentDescription("Gravar vídeo da câmera");recordButton.setEnabled(false);top.addView(recordButton,new LinearLayout.LayoutParams(-2,-2));
         stats=label("HD → FHD",13,WHITE);stats.setMaxLines(2);stats.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);top.addView(stats,new LinearLayout.LayoutParams(0,-2,1));
         FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);root.addView(top,tp);
         LinearLayout bottom=new LinearLayout(this);bottomPanel=bottom;bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(6),dp(3),dp(6),dp(5));bottom.setBackgroundColor(PANEL);
+        assist=label("IA local • aguardando imagem",14,WHITE);assist.setMaxLines(2);bottom.addView(assist);
         help=label("Bancada • controle físico • somente comandos de câmera",12,GOLD);bottom.addView(help);
         LinearLayout controls=row();bottom.addView(controls);
         start=btn("Conectar",true,()->{if(current!=null)stop("Sessão encerrada");else consent();});flex(controls,start);
@@ -127,6 +146,76 @@ public final class MainActivity extends Activity {
         if(wifiLock!=null && wifiLock.isHeld())wifiLock.release();
         wifiLock=null;
     }
+    CaptureFrame freshCapture(){
+        CaptureFrame f=capture;Run r=current;long now=SystemClock.elapsedRealtime();
+        if(previewPaused||f==null||r==null||r.stop.get()||f.id!=r.id||f.epoch!=r.epoch
+            ||now<f.time||now-f.time>900)return null;
+        // Require a recently rendered picture from this session.
+        if(!renderer.hasRecentFrame(r.id,r.epoch,now))return null;
+        return f;
+    }
+    boolean storageAllowed(int action){
+        if(Build.VERSION.SDK_INT>=29||checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED)return true;
+        pendingMedia=action;requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},31);return false;
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] perms,int[] results){
+        super.onRequestPermissionsResult(request,perms,results);
+        if(request==LandingPointHelper.PERMISSION_REQUEST){if(landing!=null)landing.permissionResult(results);return;}
+        if(request==31){
+            int action=pendingMedia;pendingMedia=0;
+            if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED){
+                if(action==1)takePhoto();else if(action==2)toggleRecord();
+            }else Toast.makeText(this,"Permissão de armazenamento negada",Toast.LENGTH_LONG).show();
+        }
+    }
+    void takePhoto(){
+        if(photoBusy)return;CaptureFrame f=freshCapture();
+        if(f==null){Toast.makeText(this,"Aguarde a imagem da câmera",Toast.LENGTH_SHORT).show();return;}
+        if(!storageAllowed(1))return;
+        photoBusy=true;refreshMedia();
+        try{photoWorker.execute(()->{
+            String result;
+            try{result="Foto salva · "+MediaFiles.photo(this,f.jpeg,f.replay);}
+            catch(Exception|OutOfMemoryError e){result="Foto não salva: "+(e.getMessage()==null?"falha de armazenamento":e.getMessage());}
+            String msg=result;ui.post(()->{photoBusy=false;if(!destroyed){refreshMedia();Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}});
+        });}catch(RejectedExecutionException e){photoBusy=false;refreshMedia();}
+    }
+    void toggleRecord(){
+        VideoRecorder old=recording;if(old!=null){old.finish();refreshMedia();return;}
+        CaptureFrame f=freshCapture();
+        if(f==null){Toast.makeText(this,"Aguarde a imagem da câmera",Toast.LENGTH_SHORT).show();return;}
+        if(!storageAllowed(2))return;
+        if(hot){Toast.makeText(this,"Celular quente. Aguarde resfriar para gravar.",Toast.LENGTH_LONG).show();return;}
+        Picture first=renderer.latest.acquire();Run r=current;
+        if(first==null){Toast.makeText(this,"Aguarde a imagem da câmera",Toast.LENGTH_SHORT).show();return;}
+        try{
+            if(r==null||first.session!=r.id||first.epoch!=r.epoch||SystemClock.elapsedRealtime()-first.received>900){
+                Toast.makeText(this,"Aguarde um quadro recente",Toast.LENGTH_SHORT).show();return;
+            }
+            int fps=r.ackFps>0?r.ackFps:r.attemptFps;
+            VideoRecorder video=new VideoRecorder(this,first,first.epoch,r.playback,videoOptions,fps,(v,msg)->ui.post(()->{
+                if(recording==v)recording=null;
+                if(!destroyed){refreshMedia();Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
+            }));
+            recording=video;
+            if(first.epoch!=r.epoch)video.finish();
+            refreshMedia();video.start();
+        }finally{first.release();}
+    }
+    void finishRecording(){VideoRecorder v=recording;if(v!=null)v.finish();}
+    void refreshMedia(){
+        if(photoButton==null||recordButton==null)return;
+        boolean fresh=freshCapture()!=null;
+        photoButton.setEnabled(fresh&&!photoBusy);photoButton.setText(photoBusy?"Salvando…":"Foto");
+        VideoRecorder v=recording;
+        recordButton.setEnabled(v==null?fresh&&!hot:!v.finishing);
+        recordButton.setText(v==null?"Gravar":v.finishing?"Salvando…":!v.ready?"Iniciando…":
+            String.format(java.util.Locale.US,"■ %02d:%02d",(SystemClock.elapsedRealtime()-v.started)/60000,((SystemClock.elapsedRealtime()-v.started)/1000)%60));
+        recordButton.setBackgroundTintList(ColorStateList.valueOf(v==null||v.finishing?0xff263d4b:0xffb73939));
+        recordButton.setContentDescription(v==null?"Gravar vídeo da câmera":v.finishing?"Salvando vídeo":"Parar e salvar vídeo");
+        if(hot&&v!=null&&!v.finishing){v.finish();Toast.makeText(this,"Gravação encerrada por temperatura",Toast.LENGTH_LONG).show();}
+        updateMiniStatus();
+    }
     String scaleLabel(){
         return videoOptions.scale==VideoOptions.NATIVE?"FHD: off":videoOptions.scale==VideoOptions.BILINEAR?"FHD: lin":"FHD: auto";
     }
@@ -135,11 +224,15 @@ public final class MainActivity extends Activity {
         if(enhance!=null)enhance.setText(scaleLabel());gl.requestRender();
     }
     void showVideoOptions(){
-        boolean fresh=current!=null && renderer.hasRecentFrame(current.id,current.epoch,SystemClock.elapsedRealtime());
+        boolean fresh=freshCapture()!=null;
         VideoSettingsDialog.show(this,videoOptions,fresh?renderer.shownW:0,fresh?renderer.shownH:0,this::applyVideo);
     }
     void setFullscreen(boolean enabled){
-        fullscreen=enabled;topPanel.setVisibility(enabled?View.GONE:View.VISIBLE);
+        fullscreen=enabled;
+        topPanel.setGravity(enabled?Gravity.END:Gravity.CENTER_VERTICAL);
+        topPanel.setBackgroundColor(enabled?android.graphics.Color.TRANSPARENT:PANEL);
+        status.setVisibility(enabled?View.GONE:View.VISIBLE);
+        stats.setVisibility(enabled?View.GONE:View.VISIBLE);
         bottomPanel.setVisibility(enabled?View.GONE:View.VISIBLE);
         exitFull.setVisibility(enabled?View.VISIBLE:View.GONE);
         updateMiniStatus();immersive();gl.requestRender();
@@ -147,11 +240,15 @@ public final class MainActivity extends Activity {
     void updateMiniStatus(){
         if(miniStatus==null)return;
         if(!fullscreen){miniStatus.setVisibility(View.GONE);return;}
-        Run r=current;
-        String note=r==null?"":r.playback?"REPLAY":Math.round(rxRate)+" RX · "+Math.round(displayRate)+" tela FPS";
+        Run r=current;VideoRecorder v=recording;
+        String note=r==null?"":r.playback?"REPLAY · não ao vivo":Math.round(rxRate)+" RX · "+Math.round(displayRate)+" tela FPS";
+        if(v!=null){
+            if(!note.isEmpty())note+="  |  ";
+            note+=v.finishing?"Salvando vídeo…":v.ready?"● REC "+String.format(java.util.Locale.US,"%02d:%02d",(SystemClock.elapsedRealtime()-v.started)/60000,((SystemClock.elapsedRealtime()-v.started)/1000)%60):"Iniciando gravação…";
+        }
         if(previewPaused){if(!note.isEmpty())note+="  |  ";note+="Prévia pausada";}
         if(hot){if(!note.isEmpty())note+="  |  ";note+="Temperatura alta";}
-        miniStatus.setText(note);miniStatus.setTextColor(hot?GOLD:WHITE);
+        miniStatus.setText(note);miniStatus.setTextColor(v!=null&&!v.finishing?RED:WHITE);
         miniStatus.setVisibility(note.isEmpty()?View.GONE:View.VISIBLE);
     }
     @Override public void onBackPressed(){if(fullscreen)setFullscreen(false);else super.onBackPressed();}
@@ -161,9 +258,9 @@ public final class MainActivity extends Activity {
     }
     void setPreviewPaused(boolean pause){
         if(current==null)return;
-        previewPaused=pause;renderer.paused=pause;renderer.latest.set(null);
+        previewPaused=pause;renderer.paused=pause;renderer.latest.set(null);capture=null;report.set(null);
         center.setVisibility(View.VISIBLE);center.setText(pause?"PRÉVIA PAUSADA\nA câmera continua conectada.":"Retomando vídeo…");
-        updateMiniStatus();gl.requestRender();
+        refreshMedia();gl.requestRender();
     }
     void showControls(){OperatorPanel.show(this);}
     void openWifi(){
@@ -190,7 +287,7 @@ public final class MainActivity extends Activity {
     }
     void begin(Uri u){
         if(current!=null||destroyed)return;
-        int id=++generation;previewPaused=false;renderer.paused=false;adaptiveLight=false;renderer.light=false;governor.reset();renderer.session=id;renderer.latest.set(null);
+        int id=++generation;capture=null;previewPaused=false;renderer.paused=false;adaptiveLight=false;renderer.light=false;governor.reset();renderer.session=id;renderer.latest.set(null);report.set(null);nextAi=0;
         Run r=new Run(id,u);current=r;start.setText("Parar");
         if(!r.playback)acquireWifiLock();
         setFullscreen(true);
@@ -212,7 +309,8 @@ public final class MainActivity extends Activity {
                     try{raw=new PcapVideo(f);}catch(IOException e){f.close();throw e;}
                 }else{
                     r.note="Localizando Wi-Fi do drone (sem internet)…";
-                    CameraCtp s=Net.camera(this);r.session=s;if(r.stop.get()){s.close();return;}
+                    r.cameraNetwork=Net.wifi(this);
+                    CameraCtp s=Net.camera(r.cameraNetwork);r.session=s;if(r.stop.get()){s.close();return;}
                     raw=s.start(msg->r.note=msg,r.attemptFps);mayFallback=true;r.ackFps=s.acknowledgedFps;r.advertisedFps=s.advertisedFps;
                 }
                 try(InputStream in=raw){
@@ -229,17 +327,17 @@ public final class MainActivity extends Activity {
             catch(SocketTimeoutException ex){mayFallback=r.received.get()==before;end=r.session!=null&&r.session.failure!=null?r.session.failure:"Câmera iniciou, mas não entregou quadros no prazo";}
             catch(IOException ex){String m=ex.getMessage();end=r.session!=null&&r.session.failure!=null?r.session.failure:m==null?"Falha de leitura":m;if(r.playback&&r.received.get()>0&&ex instanceof EOFException)end="Fim do replay (registro final incompleto)";}
             catch(RuntimeException|OutOfMemoryError e){end="Falha de recepção";}
-            finally{CameraCtp s=r.session;r.session=null;if(s!=null)s.close();r.file=null;}
+            finally{r.cameraNetwork=null;CameraCtp s=r.session;r.session=null;if(s!=null)s.close();r.file=null;}
             if(r.stop.get())return;
             if(!r.playback&&CameraCtp.canFallback(r.attemptFps,fallbackUsed,mayFallback,r.received.get()>before)){
                 // Only camera stream negotiation/failure: do not retry rejected APP_ACCESS or other access errors.
                 fallbackUsed=true;r.fellBack=true;r.attemptFps=15;r.ackFps=0;
-                r.epoch++;r.clear();
-                renderer.latest.set(null);r.last=0;r.begin=SystemClock.elapsedRealtime();r.note="Taxa experimental indisponível; tentando 15 FPS compatível…";gl.requestRender();
+                r.epoch++;r.clear();capture=null;VideoRecorder v=recording;if(v!=null&&v.session==r.id)v.finish();
+                renderer.latest.set(null);report.set(null);r.last=0;r.begin=SystemClock.elapsedRealtime();r.note="Taxa experimental indisponível; tentando 15 FPS compatível…";gl.requestRender();
                 try{Thread.sleep(900);}catch(InterruptedException e){return;}continue;
             }
             if(!r.playback&&r.received.get()>before&&retries++<2){
-                r.epoch++;r.clear();renderer.latest.set(null);gl.requestRender();r.last=0;r.begin=SystemClock.elapsedRealtime();r.note="Reconectando vídeo…";
+                r.epoch++;r.clear();capture=null;VideoRecorder video=recording;if(video!=null&&video.session==r.id)video.finish();renderer.latest.set(null);report.set(null);gl.requestRender();r.last=0;r.begin=SystemClock.elapsedRealtime();r.note="Reconectando vídeo…";
                 try{Thread.sleep(1700);}catch(InterruptedException e){return;}continue;
             }
             final String msg=end;
@@ -252,7 +350,8 @@ public final class MainActivity extends Activity {
             Picture p=null;
             try{
                 Encoded x=r.take();if(x==null||r.stop.get())return;
-                if(previewPaused)continue;
+                VideoRecorder active=recording;
+                if(previewPaused&&(active==null||active.finishing))continue;
                 if(SystemClock.elapsedRealtime()-x.time>220){r.discarded.incrementAndGet();continue;}
                 CameraStream.Frame f=x.frame;Bitmap b=bitmapPool.decode(f);
                 if(b==null||b.getWidth()!=f.width||b.getHeight()!=f.height){bitmapPool.give(b);r.discarded.incrementAndGet();continue;}
@@ -262,19 +361,40 @@ public final class MainActivity extends Activity {
                 if(!previewPaused){
                     renderer.latest.set(p);
                     if(r.stop.get()||r.id!=generation||x.epoch!=r.epoch||previewPaused){renderer.latest.clearIf(p);continue;}
-                    gl.requestRender();
+                    capture=new CaptureFrame(p,f.jpeg,x.epoch,r.playback);gl.requestRender();
+                    offerAi(p,r,x.epoch);
                 }
+                VideoRecorder video=recording;if(video!=null)video.offer(p,x.epoch);
             }catch(InterruptedException e){return;}
             catch(RuntimeException|OutOfMemoryError e){ui.post(()->{if(current==r)stop("Falha no decodificador JPEG");});return;}
             finally{if(p!=null)p.release();}
         }
     }
+    void offerAi(Picture p,Run r,int epoch){
+        long now=SystemClock.elapsedRealtime();
+        if(!aiEnabled||hot||adaptiveLight||previewPaused||now<nextAi||!aiBusy.compareAndSet(false,true))return;
+        if(!p.retain()){aiBusy.set(false);return;}
+        nextAi=now+Math.max(r.attemptFps>15?900:550,aiCost*5L);
+        try{
+            aiWorker.execute(()->{
+                try{
+                    try{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);}catch(RuntimeException ignored){}
+                    if(destroyed||r.stop.get()||!aiEnabled||hot||adaptiveLight||previewPaused)return;
+                    if(ai==null)ai=new VisionAi(this);
+                    VisionAi.Result out=ai.analyze(p);aiCost=out.ms;
+                    if(!r.stop.get()&&r.epoch==epoch&&!hot&&!adaptiveLight&&!previewPaused&&aiEnabled&&r.id==generation)report.set(out);
+                }catch(Exception|LinkageError|OutOfMemoryError e){
+                    aiEnabled=false;ui.post(()->{if(!destroyed){assist.setText("Modelo indisponível — vídeo preservado");}});
+                }finally{p.release();aiBusy.set(false);}
+            });
+        }catch(RejectedExecutionException e){p.release();aiBusy.set(false);}
+    }
     void stop(String why){
-        releaseWifiLock();setFullscreen(false);previewPaused=false;renderer.paused=false;adaptiveLight=false;renderer.light=false;governor.reset();
+        releaseWifiLock();setFullscreen(false);finishRecording();capture=null;previewPaused=false;renderer.paused=false;adaptiveLight=false;renderer.light=false;governor.reset();
         Run r=current;if(r!=null){current=null;r.close();}
-        renderer.session=++generation;renderer.latest.set(null);
+        renderer.session=++generation;renderer.latest.set(null);report.set(null);
         start.setText("Conectar");center.setText(why+"\n\nWi-Fi do drone não precisa de internet.\nControle físico independente.");center.setVisibility(View.VISIBLE);
-        status.setText("DESCONECTADO");status.setTextColor(GOLD);stats.setText("Sem vídeo");updateMiniStatus();gl.requestRender();
+        status.setText("DESCONECTADO");status.setTextColor(GOLD);stats.setText("Sem vídeo");assist.setText("IA local • sem imagem recente");refreshMedia();gl.requestRender();
     }
     final Runnable heartbeat=new Runnable(){public void run(){
         if(!visible||destroyed)return;
@@ -304,13 +424,24 @@ public final class MainActivity extends Activity {
                     Math.round(rxRate)+" rx · "+Math.round(decodeRate)+" dec · "+Math.round(displayRate)+" tela FPS");
                 prevShown=d;prevReceived=rec;prevDecoded=dec;prevBytes=bytes;tickAt=now;
             }
-            help.setText(hot?"Carga térmica alta • filtros e FHD em pausa":!renderer.fault.isEmpty()?renderer.fault:adaptiveLight?"Modo fluidez · resolução original":connectionLine(r)+(fresh&&timingEpoch==epoch?timingText:""));
+            VisionAi.Result q=report.get();
+            if(!aiEnabled)assist.setText("IA desligada");
+            else if(hot)assist.setText("IA pausada por temperatura");
+            else if(adaptiveLight)assist.setText("IA em pausa · prioridade para FPS");
+            else if(previewPaused)assist.setText("IA em pausa · prévia pausada");
+            else if(fresh&&q!=null&&q.session==r.id&&now-q.at<=1600)assist.setText("IA · "+q.label+"  |  "+q.ms+" ms");
+            else assist.setText("IA · aguardando análise");
+            help.setText(hot?"Carga térmica alta • filtros, FHD e IA em pausa":!renderer.fault.isEmpty()?renderer.fault:adaptiveLight?"Modo fluidez · filtros reduzidos · IA em pausa":connectionLine(r)+(fresh&&timingEpoch==epoch?timingText:""));
             if(now-(r.last>0?r.last:r.begin)>(r.last>0?10000:30000))stop("Tempo excedido: "+r.note);
         }
-        updateMiniStatus();ui.postDelayed(this,150);
+        refreshMedia();ui.postDelayed(this,150);
     }};
     @Override public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes)immersive();}
     @Override public void onResume(){super.onResume();if(gl!=null){gl.onResume();visible=true;ui.post(heartbeat);}}
-    @Override public void onPause(){visible=false;ui.removeCallbacks(heartbeat);if(current!=null)stop("Sessão encerrada em segundo plano");if(gl!=null)gl.onPause();super.onPause();}
-    @Override public void onDestroy(){destroyed=true;if(current!=null)stop("Encerrado");bitmapPool.close();super.onDestroy();}
+    @Override public void onPause(){visible=false;ui.removeCallbacks(heartbeat);if(landing!=null)landing.cancelFix();if(current!=null && pendingMedia==0 && (landing==null || !landing.requestPending))stop("Sessão encerrada em segundo plano");if(gl!=null)gl.onPause();super.onPause();}
+    @Override public void onStop(){
+        if(current!=null)stop("Sessão encerrada em segundo plano");
+        super.onStop();
+    }
+    @Override public void onDestroy(){destroyed=true;if(current!=null)stop("Encerrado");aiWorker.execute(()->{if(ai!=null)ai.close();});aiWorker.shutdown();photoWorker.shutdown();bitmapPool.close();if(landing!=null)landing.cancelFix();super.onDestroy();}
 }

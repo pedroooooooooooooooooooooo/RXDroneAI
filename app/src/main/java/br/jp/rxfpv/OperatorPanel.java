@@ -27,19 +27,37 @@ final class OperatorPanel {
         boolean connected=a.current!=null;
         Button pause=a.btn(a.previewPaused?"Retomar prévia":"Pausar prévia",false,()->{});
         pause.setEnabled(connected);
-        body.addView(pause);
+        Button ai=a.btn(a.aiEnabled?"Desligar IA":"Ligar IA",false,()->{});
+        LinearLayout first=a.row();a.flex(first,pause);a.flex(first,ai);body.addView(first);
         Button connect=a.btn(connected?"Encerrar vídeo":"Conectar câmera",true,()->{});
         Button wifi=a.btn("Rede Wi-Fi",false,()->{});
         LinearLayout second=a.row();a.flex(second,connect);a.flex(second,wifi);body.addView(second);
         Button replay=a.btn("Reproduzir PCAP",false,()->{});replay.setEnabled(!connected);
-        body.addView(replay);
+        Button point=a.btn("Ponto de pouso",false,()->{});
+        LinearLayout third=a.row();a.flex(third,replay);a.flex(third,point);body.addView(third);
+        body.addView(a.label("Pausa e encerramento afetam a imagem, não a aeronave. Comandos físicos de voo permanecem no controle original.",12,MainActivity.GOLD));
+        android.content.Intent original=a.getPackageManager().getLaunchIntentForPackage("com.rxmap.rxdrone");
+        Button manufacturer=null;
+        if(original!=null){
+            manufacturer=a.btn("Abrir RxDrone do fabricante",false,()->{});
+            manufacturer.setEnabled(!connected);body.addView(manufacturer);
+            if(connected)body.addView(a.label("Encerre a sessão de vídeo para usar o RxDrone do fabricante.",12,MainActivity.MUTED));
+        }
         AlertDialog d=new AlertDialog.Builder(a).setTitle("Central de operação").setView(scroll)
             .setPositiveButton("Salvar meta",(dialog,which)->a.setPreferredFps(rates.getCheckedRadioButtonId()))
             .setNegativeButton("Fechar",null).create();
+        if(manufacturer!=null)manufacturer.setOnClickListener(v->{
+            d.dismiss();
+            try{a.startActivity(original);}catch(android.content.ActivityNotFoundException e){
+                Toast.makeText(a,"RxDrone indisponível",Toast.LENGTH_SHORT).show();
+            }
+        });
         pause.setOnClickListener(v->{d.dismiss();a.setPreviewPaused(!a.previewPaused);});
+        ai.setOnClickListener(v->{d.dismiss();a.aiEnabled=!a.aiEnabled;a.report.set(null);Toast.makeText(a,a.aiEnabled?"IA ligada":"IA desligada",Toast.LENGTH_SHORT).show();});
         connect.setOnClickListener(v->{d.dismiss();if(a.current!=null)a.stop("Sessão encerrada");else a.consent();});
         wifi.setOnClickListener(v->{d.dismiss();a.openWifi();});
         replay.setOnClickListener(v->{d.dismiss();a.openReplay();});
+        point.setOnClickListener(v->{d.dismiss();a.landing.show();});
         Runnable update=new Runnable(){public void run(){
             if(!d.isShowing()||a.destroyed)return;
             MainActivity.Run r=a.current;
@@ -48,7 +66,7 @@ final class OperatorPanel {
             }else{
                 metrics.setText(String.format(Locale.forLanguageTag("pt-BR"),"Recepção %.1f FPS  |  Decodificação %.1f FPS  |  Tela %.1f FPS\nDados JPEG %.2f Mb/s",a.rxRate,a.decodeRate,a.displayRate,a.mbps));
                 String lag=a.previewPaused||!a.renderer.hasRecentFrame(r.id,r.epoch,android.os.SystemClock.elapsedRealtime())?"indisponível":a.renderer.localMs+" ms";
-                source.setText((r.playback?"REPLAY — não ao vivo":a.connectionLine(r)+" · anúncio "+(r.advertisedFps>0?r.advertisedFps+" FPS":"não informado"))+
+                source.setText((r.playback?"REPLAY — não ao vivo":a.connectionLine(r)+Net.signal(a,r.cameraNetwork)+" · anúncio "+(r.advertisedFps>0?r.advertisedFps+" FPS":"não informado"))+
                     "\nTempo local recepção → desenho: "+lag+" (não é latência total)\n"+
                     "Bitmaps reutilizados: "+a.bitmapPool.reused()+" · novos: "+a.bitmapPool.allocated()+
                     (a.adaptiveLight?" · modo fluidez ativo":""));

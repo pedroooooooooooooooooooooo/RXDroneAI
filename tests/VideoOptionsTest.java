@@ -16,6 +16,7 @@ final class VideoOptionsTest {
         check(d.bitrate(1280,720)==3_686_400,"old default bitrate");
         check(d.recordingBitrate(1280,720,30)==5_529_600&&d.recordingBitrate(1280,720,60)==7_372_800,"rate adjusted target bitrate");
         check(d.noise==12&&d.withScale(VideoOptions.NATIVE).noise==12,"noise setting preserved");
+        check(VideoOptions.encodingRate(25)==25 && VideoOptions.encodingRate(30)==30,"honor negotiated recording rate");
         VideoOptions max=new VideoOptions(99,99,999,999,999,true,99,99);
         check(max.scale==2&&max.sharpness==70&&max.brightness==20&&max.contrast==130&&max.saturation==150&&max.codec==1&&max.quality==2,"clamp max");
         VideoOptions min=new VideoOptions(-5,-1,-99,-8,-99,false,-5,-4);

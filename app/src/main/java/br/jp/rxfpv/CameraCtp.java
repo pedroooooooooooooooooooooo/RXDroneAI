@@ -45,7 +45,7 @@ final class CameraCtp implements Closeable {
         StreamStartException(String msg,Throwable cause){super(msg,cause);}
     }
     static int requestedRate(int fps){return fps==25||fps==30||fps==60?fps:15;}
-    static boolean canFallback(int attempt,boolean already,boolean streamStage,boolean gotFrames){return attempt>15&&!already&&(streamStage||gotFrames);}
+    static boolean canFallback(int attempt,boolean already,boolean streamStage,boolean gotFrames){return attempt>15&&!already&&streamStage&&!gotFrames;}
     static int readFps(String body){
         java.util.regex.Matcher m=Pattern.compile("\"fps\"\\s*:\\s*(?:\"([0-9]{1,3})\"|([0-9]{1,3})(?=\\s*[,}]))").matcher(body);
         if(!m.find())return 0;

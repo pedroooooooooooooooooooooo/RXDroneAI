@@ -29,8 +29,14 @@ final class Net {
         if(pick==null)throw new IOException("Conecte ao Wi-Fi do L900 (sub-rede 192.168.80.1)");
         return pick;
     }
-    static CameraCtp camera(Context ctx)throws IOException {
-        Network n=wifi(ctx);
+    static String signal(Context ctx,Network n){
+        if(n==null || android.os.Build.VERSION.SDK_INT<29)return "";
+        NetworkCapabilities caps=ctx.getSystemService(ConnectivityManager.class).getNetworkCapabilities(n);
+        if(caps==null)return "";
+        int dbm=caps.getSignalStrength();
+        return dbm>=-127 && dbm<0?" · sinal "+dbm+" dBm":"";
+    }
+    static CameraCtp camera(Network n)throws IOException {
         return new CameraCtp(()->n.getSocketFactory().createSocket(),
             InetAddress.getByAddress(new byte[]{(byte)192,(byte)168,80,1}));
     }
