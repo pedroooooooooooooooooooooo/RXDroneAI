@@ -167,11 +167,13 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
             }
             VideoOptions opts=options;
             boolean hot=thermal;
-            updateGeometry(opts,hot);
+            updateGeometry(opts,hot||light);
             int w=targetSize[0],h=targetSize[1];
             boolean up=fboReady&&(w!=sw||h!=sh);
             int mode=opts.scale==VideoOptions.ADAPTIVE&&sp!=0&&!light?VideoOptions.ADAPTIVE:VideoOptions.BILINEAR;
-            if(up){
+            boolean tint=ap!=0&&!hot&&!light&&opts.tinted();
+            boolean direct=up && VideoOptions.directScale(targetViewport,w,h,tint);
+            if(up&&!direct){
                 if(buffer(w,h)){
                     if(enhancedPicture!=pic||cachedMode!=mode||cachedSharp!=opts.sharpness||cachedNoise!=opts.noise){
                         glViewport(0,0,w,h);draw(mode==VideoOptions.ADAPTIVE?sp:lp,srcTex,input,opts);
@@ -182,11 +184,17 @@ final class FpvRenderer implements GLSurfaceView.Renderer {
                 }else up=false;
             }
             if(!up){w=sw;h=sh;}
-            int tex=up?dstTex:srcTex;
+            int tex=up&&!direct?dstTex:srcTex;
             FloatBuffer coords=framing(up);
-            boolean tint=ap!=0&&!hot&&!light&&opts.tinted();
-            draw(tint?ap:lp,tex,coords,opts);
+            // The source bitmap uses the opposite vertical orientation from the FBO.
+            if(direct)coords=input;
+            int finalProgram=direct&&mode==VideoOptions.ADAPTIVE?sp:tint?ap:lp;
+            draw(finalProgram,tex,coords,opts);
             int err=glGetError();
+            if(err!=GL_NO_ERROR&&direct&&finalProgram==sp){
+                clearErrors();sp=0;fault="Nitidez indisponível; usando bilinear";
+                draw(lp,tex,coords,opts);err=glGetError();
+            }
             if(err!=GL_NO_ERROR&&tint){
                 clearErrors();ap=0;fault="Ajustes de cor em pausa por erro";
                 draw(lp,tex,coords,opts);err=glGetError();

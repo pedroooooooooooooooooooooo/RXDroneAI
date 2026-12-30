@@ -41,6 +41,6 @@ final class StreamRateTest {
         }finally{sender.shutdownNow();}
     }
     public static void main(String[] args)throws Exception{
-        byte[] raw=Files.readAllBytes(Paths.get(args[0]));run(raw,30);run(raw,60);
+        byte[] raw=Files.readAllBytes(Paths.get(args[0]));run(raw,25);run(raw,30);run(raw,60);
     }
 }

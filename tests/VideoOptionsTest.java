@@ -25,6 +25,10 @@ final class VideoOptionsTest {
         check(fit.x==240&&fit.y==0&&fit.w==1920&&fit.h==1080&&fit.u==0&&fit.v==0,"fit 20:9");
         VideoOptions.Viewport fill=VideoOptions.viewport(1280,720,2400,1080,true);
         check(fill.w==2400&&fill.h==1080&&fill.u==0&&Math.abs(fill.v-.1f)<.0001,"fill with central crop");
+        check(VideoOptions.directScale(fit,1920,1080,false),"single pass at target pixel size");
+        check(!VideoOptions.directScale(fill,1920,1080,false),"cropped image retains two passes");
+        check(!VideoOptions.directScale(fit,1920,1080,true),"tinted image retains two passes");
+        check(!VideoOptions.directScale(fit,1280,720,false),"different viewport retains two passes");
         VideoOptions.Viewport side=VideoOptions.viewport(1920,1080,800,600,true);
         check(side.v==0&&Math.abs(side.u-.125f)<.0001,"horizontal crop");
         Random random=new Random(900);

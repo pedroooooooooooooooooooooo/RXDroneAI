@@ -35,6 +35,10 @@ final class VideoOptions {
         final int x,y,w,h;final float u,v;
         Viewport(int x,int y,int w,int h,float u,float v){this.x=x;this.y=y;this.w=w;this.h=h;this.u=u;this.v=v;}
     }
+    // A full, uncropped viewport at the processing resolution needs no intermediate texture.
+    static boolean directScale(Viewport v,int w,int h,boolean tint){
+        return !tint && v.w==w && v.h==h && v.u==0f && v.v==0f;
+    }
     /** Fit uses a bounded viewport. Fill crops texture UV, not an oversized GPU viewport. */
     static Viewport viewport(int w,int h,int vw,int vh,boolean fill){
         if(w<1||h<1||vw<1||vh<1)throw new IllegalArgumentException("Dimensões inválidas");

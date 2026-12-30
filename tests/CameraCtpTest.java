@@ -79,7 +79,8 @@ public final class CameraCtpTest {
         check(CameraCtp.readFps("{\"fps\":999}")==0,"bounded reported fps");
         check(!CameraCtp.canFallback(30,false,false,false),"do not retry app access refusal");
         check(!CameraCtp.canFallback(15,false,true,false)&&!CameraCtp.canFallback(60,true,true,false),"one fallback only");
-        session(raw,false,15,15,false,true);session(raw,true,30,0,false,false);
+        session(raw,false,25,25,false,false);session(raw,false,25,15,false,false);
+        session(raw,false,25,0,true,false);session(raw,false,15,15,false,true);session(raw,true,30,0,false,false);
         session(raw,false,30,15,false,false);session(raw,false,60,0,true,false);session(raw,false,15,15,false,false);
         session(raw,false,60,60,false,false);
         System.out.println("CTP: "+checks+" checks passed; loopback camera + supplied JPEG + keepalive + explicit refusal");

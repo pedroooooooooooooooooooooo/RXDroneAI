@@ -44,7 +44,7 @@ final class CameraCtp implements Closeable {
     static final class StreamStartException extends IOException {
         StreamStartException(String msg,Throwable cause){super(msg,cause);}
     }
-    static int requestedRate(int fps){return fps==30||fps==60?fps:15;}
+    static int requestedRate(int fps){return fps==25||fps==30||fps==60?fps:15;}
     static boolean canFallback(int attempt,boolean already,boolean streamStage,boolean gotFrames){return attempt>15&&!already&&(streamStage||gotFrames);}
     static int readFps(String body){
         java.util.regex.Matcher m=Pattern.compile("\"fps\"\\s*:\\s*(?:\"([0-9]{1,3})\"|([0-9]{1,3})(?=\\s*[,}]))").matcher(body);
@@ -73,7 +73,7 @@ final class CameraCtp implements Closeable {
         try{
             if(!control)try{s.setReceiveBufferSize(256*1024);}catch(SocketException ignored){}
             s.connect(new InetSocketAddress(host,control?controlPort:videoPort),4000);
-            s.setSoTimeout(control?6000:6000);
+            s.setSoTimeout(6000);
             s.setTcpNoDelay(true);
             return s;
         }catch(IOException e){quiet(s);throw new IOException(control?"Câmera não respondeu na porta 3333":"Porta de vídeo 2229 não respondeu",e);}
