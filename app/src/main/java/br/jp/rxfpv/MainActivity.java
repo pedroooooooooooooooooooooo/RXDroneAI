@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
     LinearLayout topPanel,bottomPanel;
     Run current;
     long tickAt,prevShown,prevReceived;
+    String timingText="";
     boolean visible=false;
     static final class CaptureFrame {
         final long time;final int id,epoch;final byte[] jpeg;final boolean replay;
@@ -267,7 +268,7 @@ public final class MainActivity extends Activity {
         Run r=new Run(id,u);current=r;start.setText("Parar");
         r.note=u==null?"Abrindo canal de vídeo…":"Abrindo captura local…";
         center.setText(r.note);center.setVisibility(View.VISIBLE);
-        tickAt=SystemClock.elapsedRealtime();prevShown=renderer.drawn;prevReceived=prevDecoded=prevBytes=0;rxRate=decodeRate=displayRate=mbps=0;
+        timingText="";tickAt=SystemClock.elapsedRealtime();prevShown=renderer.drawn;prevReceived=prevDecoded=prevBytes=0;rxRate=decodeRate=displayRate=mbps=0;
         r.decodeThread=new Thread(()->decodeLoop(r),"Decodificação JPEG");
         r.inputThread=new Thread(()->readLoop(r),"Recepção de vídeo");
         r.decodeThread.start();r.inputThread.start();gl.requestRender();
@@ -389,6 +390,8 @@ public final class MainActivity extends Activity {
                 mbps=Math.max(0,(bytes-prevBytes)*8.0/dt/1000);
                 adaptiveLight=governor.update(rxRate,decodeRate,displayRate,renderer.localMs,hot,previewPaused);
                 renderer.light=adaptiveLight;
+                FrameTiming.Snapshot latency=renderer.timing.snapshot(r.id,r.epoch);
+                timingText=fresh&&latency.count>=5?" · local p95 "+latency.p95+" ms":"";
                 stats.setText((fresh?renderer.shownW+"×"+renderer.shownH+" → "+renderer.outputW+"×"+renderer.outputH:"Sem prévia")+"\n"+
                     Math.round(rxRate)+" rx · "+Math.round(decodeRate)+" dec · "+Math.round(displayRate)+" tela FPS");
                 prevShown=d;prevReceived=rec;prevDecoded=dec;prevBytes=bytes;tickAt=now;
@@ -401,7 +404,7 @@ public final class MainActivity extends Activity {
             else if(previewPaused)assist.setText("IA em pausa · prévia pausada");
             else if(fresh&&q!=null&&q.session==r.id&&now-q.at<=1600)assist.setText("IA · "+q.label+"  |  "+q.ms+" ms");
             else assist.setText("IA · aguardando análise");
-            help.setText(hot?"Carga térmica alta • filtros, FHD e IA em pausa":!renderer.fault.isEmpty()?renderer.fault:adaptiveLight?"Modo fluidez · filtros reduzidos · IA em pausa":connectionLine(r));
+            help.setText(hot?"Carga térmica alta • filtros, FHD e IA em pausa":!renderer.fault.isEmpty()?renderer.fault:adaptiveLight?"Modo fluidez · filtros reduzidos · IA em pausa":connectionLine(r)+(fresh?timingText:""));
             if(now-(r.last>0?r.last:r.begin)>(r.last>0?10000:30000))stop("Tempo excedido: "+r.note);
         }
         refreshMedia();ui.postDelayed(this,150);
