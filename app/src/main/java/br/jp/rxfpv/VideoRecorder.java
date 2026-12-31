@@ -21,6 +21,8 @@ final class VideoRecorder {
     Picture pending;
     volatile boolean finishing,ready,success;
     volatile int frames;
+    private int replaced,skipped;
+    String summary="";
     private final Thread worker;
     private final MediaTimeline timeline;
     VideoRecorder(Context c,Picture first,int epoch,boolean replay,VideoOptions options,int fpsHint,BiConsumer<VideoRecorder,String> done){
@@ -34,7 +36,7 @@ final class VideoRecorder {
         if(finishing||frame.session!=session||e!=epoch)return;
         if(frame.bitmap.getWidth()!=width||frame.bitmap.getHeight()!=height){finish();return;}
         synchronized(lock){
-            if(!finishing&&frame.retain()){Picture previous=pending;pending=frame;if(previous!=null)previous.release();lock.notifyAll();}
+            if(!finishing&&frame.retain()){Picture previous=pending;pending=frame;if(previous!=null){replaced++;previous.release();}lock.notifyAll();}
         }
     }
     void finish(){synchronized(lock){finishing=true;lock.notifyAll();}}
@@ -48,7 +50,7 @@ final class VideoRecorder {
         final MediaCodec codec;final MediaMuxer mux;
         final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
         boolean started,eos;int track=-1,samples;
-        long lastPts=-1;
+        long firstPts=-1,lastPts=-1;
         Output(MediaCodec c,MediaMuxer m){codec=c;mux=m;}
         void drain(boolean wait)throws IOException{
             long until=SystemClock.elapsedRealtime()+(wait?8000:0);
@@ -65,6 +67,7 @@ final class VideoRecorder {
                             ByteBuffer b=codec.getOutputBuffer(n);if(b==null)throw new IOException("Encoder sem dados");
                             if(info.presentationTimeUs<lastPts)throw new IOException("Tempo de vídeo inconsistente");
                             b.position(info.offset);b.limit(info.offset+info.size);mux.writeSampleData(track,b,info);
+                            if(samples==0)firstPts=info.presentationTimeUs;
                             lastPts=info.presentationTimeUs;samples++;
                         }
                         if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0){eos=true;return;}
@@ -90,7 +93,7 @@ final class VideoRecorder {
                 Picture p;
                 while((p=next())!=null){
                     try{
-                        long pts=timeline.accept(p.received);if(pts<0)continue;
+                        long pts=timeline.accept(p.received);if(pts<0){skipped++;continue;}
                         out.drain(false);gl.render(p.bitmap,pts);out.drain(false);frames++;ready=true;
                     }finally{p.release();}
                 }
@@ -111,7 +114,12 @@ final class VideoRecorder {
                     mux.release();
                 }
             }
-            msg="Vídeo salvo · "+target.publish();success=true;
+            String path=target.publish();
+            msg="Vídeo salvo · "+path;success=true;
+            String rate=out.lastPts>out.firstPts?String.format(java.util.Locale.getDefault(),
+                    " · %.1f FPS",(out.samples-1)*1_000_000.0/(out.lastPts-out.firstPts)):"";
+            summary=msg+"\n"+width+"×"+height+" · "+out.samples+" quadros no MP4"+rate+
+                    "\nSubstituídos na fila de gravação: "+replaced+" · filtrados por tempo: "+skipped;
         }catch(Exception|LinkageError|OutOfMemoryError e){
             String detail=e.getMessage();msg="Vídeo não salvo"+(detail==null?"":": "+detail);
         }finally{

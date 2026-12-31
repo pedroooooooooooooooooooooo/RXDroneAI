@@ -195,6 +195,7 @@ public final class MainActivity extends Activity {
             int fps=r.ackFps>0?r.ackFps:r.attemptFps;
             VideoRecorder video=new VideoRecorder(this,first,first.epoch,r.playback,videoOptions,fps,(v,msg)->ui.post(()->{
                 if(recording==v)recording=null;
+                videoPrefs.edit().putString("last_recording",v.success?v.summary:msg).apply();
                 if(!destroyed){refreshMedia();Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
             }));
             recording=video;

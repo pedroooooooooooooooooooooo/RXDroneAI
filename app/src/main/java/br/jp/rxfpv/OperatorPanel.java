@@ -58,8 +58,12 @@ final class OperatorPanel {
         wifi.setOnClickListener(v->{d.dismiss();a.openWifi();});
         replay.setOnClickListener(v->{d.dismiss();a.openReplay();});
         point.setOnClickListener(v->{d.dismiss();a.landing.show();});
+        TextView last=a.label("",13,MainActivity.WHITE);body.addView(last);
         Runnable update=new Runnable(){public void run(){
             if(!d.isShowing()||a.destroyed)return;
+            String result=a.videoPrefs.getString("last_recording","");
+            last.setVisibility(result.isEmpty()?View.GONE:View.VISIBLE);
+            if(!result.isEmpty())last.setText("Última gravação\n"+result);
             MainActivity.Run r=a.current;
             if(r==null){
                 metrics.setText("Sessão desconectada");source.setText("Conecte-se à rede local criada pelo drone.");

@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 b="${BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}"
 p="$ANDROID_HOME/platforms/android-35/android.jar"
 a=app/src/main
-out="$PWD/RXDroneAI-FPV-0.9.2.apk"
+out="$PWD/RXDroneAI-FPV-0.9.3.apk"
 d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
 mkdir -p "$d"/{java,gen,dex,lib}
 for ar in tools/*.aar; do unzip -p "$ar" classes.jar > "$d/$(basename "$ar").jar"; done

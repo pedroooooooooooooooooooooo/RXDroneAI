@@ -1,4 +1,4 @@
-package: name='br.jp.rxfpv' versionCode='8' versionName='0.9.2' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+package: name='br.jp.rxfpv' versionCode='9' versionName='0.9.3' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
 sdkVersion:'26'
 targetSdkVersion:'35'
 uses-permission: name='android.permission.INTERNET'

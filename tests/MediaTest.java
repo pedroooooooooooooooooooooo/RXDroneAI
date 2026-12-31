@@ -17,6 +17,14 @@ final class MediaTest {
         check(t.accept(1300)==300000,"variable frame rate, no invented frames");
         check(t.accept(2300)==1300000,"real elapsed gap");
         try{MediaTimeline.jpegEnd(new byte[]{(byte)255,(byte)216,0,0});throw new AssertionError("invalid jpg accepted");}catch(IOException e){checks++;}
+        MediaTimeline jitter=new MediaTimeline(25);
+        for(int i=0;i<=100;i++){
+            long arrival=40L*i-(i%2)*8;
+            check(jitter.accept(arrival)==arrival*1000,"25 FPS with alternating 32/48 ms gaps");
+        }
+        check(jitter.accept(9000)==9_000_000,"pause retains elapsed time");
+        check(jitter.accept(9001)==-1,"pause does not permit a burst");
+        check(jitter.accept(9040)==9_040_000,"cadence resumes");
         int frames=0;
         MediaTimeline actual=new MediaTimeline();
         try(InputStream in=new BufferedInputStream(new FileInputStream(args[0]))){
